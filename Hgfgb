@@ -1,0 +1,138 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+-- Settings
+local DETECT_RANGE = 10 -- Studs
+local LAUNCH_SPEED = 90 -- Fast mid-air foot acceleration
+local COOLDOWN = 1
+
+local canDropkick = true
+
+-- 1. Left-side Mobile UI Button (Above thumbstick)
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "HalfPunchDropkickUI"
+screenGui.ResetOnSpawn = false
+screenGui.DisplayOrder = 15
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+local button = Instance.new("TextButton")
+button.Name = "DropkickButton"
+button.Size = UDim2.new(0, 115, 0, 52)
+button.Position = UDim2.new(0, 20, 0.38, 0)
+button.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+button.BackgroundTransparency = 0.15
+button.TextColor3 = Color3.fromRGB(255, 255, 255)
+button.Font = Enum.Font.GothamBold
+button.TextSize = 18
+button.Text = "Dropkick"
+button.Active = true
+button.Selectable = false
+button.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = button
+
+-- 2. Find closest player or dummy within 10 studs
+local function getClosestTarget(rootPart)
+	local closestTarget = nil
+	local shortestDist = DETECT_RANGE
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("Humanoid") and obj.Health > 0 then
+			local model = obj.Parent
+			if model and model ~= player.Character then
+				-- Aim slightly higher (Head/UpperTorso) like the Half Punch head-kick meta
+				local aimPart = model:FindFirstChild("Head") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("HumanoidRootPart")
+				if aimPart then
+					local dist = (rootPart.Position - aimPart.Position).Magnitude
+					if dist <= shortestDist then
+						shortestDist = dist
+						closestTarget = aimPart
+					end
+				end
+			end
+		end
+	end
+
+	return closestTarget
+end
+
+-- 3. New Meta Dropkick Physics (Tilt back, lead with feet, accelerate into target)
+local function performDropkick()
+	local char = player.Character
+	if not char or not canDropkick then return end
+
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root then return end
+
+	-- Only works while in the air after jumping
+	if humanoid.FloorMaterial ~= Enum.Material.Air then return end
+
+	local targetPart = getClosestTarget(root)
+	if not targetPart then return end
+
+	canDropkick = false
+	button.BackgroundColor3 = Color3.fromRGB(90, 90, 95)
+
+	-- Use physics torque & velocity so ragdoll/active limbs stay active and collide
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = root
+
+	local alignOri = Instance.new("AlignOrientation")
+	alignOri.Attachment0 = attachment
+	alignOri.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	alignOri.MaxTorque = 150000
+	alignOri.Responsiveness = 200
+	alignOri.Parent = root
+
+	local linearVel = Instance.new("LinearVelocity")
+	linearVel.Attachment0 = attachment
+	linearVel.MaxForce = 150000
+	linearVel.RelativeTo = Enum.ActuatorRelativeTo.World
+	linearVel.Parent = root
+
+	humanoid.AutoRotate = false
+
+	local startTime = tick()
+	local finished = false
+	local connection
+
+	connection = RunService.Heartbeat:Connect(function()
+		if not root or not targetPart or finished or (tick() - startTime) > 0.35 then
+			if connection then connection:Disconnect() end
+			if linearVel.Parent then linearVel:Destroy() end
+			if alignOri.Parent then alignOri:Destroy() end
+			if attachment.Parent then attachment:Destroy() end
+			if humanoid then humanoid.AutoRotate = true end
+			return
+		end
+
+		local direction = (targetPart.Position - root.Position).Unit
+		
+		-- Pitch backward 95 degrees so your feet lead directly into their head/chest
+		alignOri.CFrame = CFrame.lookAt(root.Position, targetPart.Position) * CFrame.Angles(math.rad(95), 0, 0)
+		
+		-- Accelerate feet straight toward the target
+		linearVel.VectorVelocity = direction * LAUNCH_SPEED
+
+		-- Stop force right as your feet connect so Half Punch's own limb physics take over
+		if (root.Position - targetPart.Position).Magnitude <= 3.5 then
+			finished = true
+		end
+	end)
+
+	task.wait(COOLDOWN)
+	canDropkick = true
+	button.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+end
+
+button.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		performDropkick()
+	end
+end)
